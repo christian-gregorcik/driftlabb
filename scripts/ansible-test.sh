@@ -46,6 +46,12 @@ docker exec "$NAME" bash -c '
   else
     dnf -y -q install openssh-server python3 sudo >/dev/null
     svc=sshd
+    # På GitHubs värdar ser containern SELinux som påslaget men har ingen
+    # policy. Då nekar pam_sepermit varje inloggning i kontosteget. Det gäller
+    # bara testcontainern; på en riktig RHEL-server finns policyn.
+    if [[ -d /sys/fs/selinux ]] && ! ls /etc/selinux/*/policy >/dev/null 2>&1; then
+      sed -i "s/^account[[:space:]]\+required[[:space:]]\+pam_sepermit.so/#&/" /etc/pam.d/sshd
+    fi
   fi
   # Vissa basavbilder har root med utgånget lösenord, vilket får PAM att neka
   # även nyckelinloggning. Lås upp kontot (fortfarande utan lösenord).
