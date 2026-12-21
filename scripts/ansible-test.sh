@@ -8,9 +8,12 @@ cd "$(dirname "$0")/../ansible"
 
 DISTRO=${DISTRO:-ubuntu}
 NAME=driftlabb-test-$DISTRO
+# BOOT_USER är kontot playbooken loggar in med första gången, som på en ny
+# server: root på Ubuntu, och en vanlig användare med sudo på Rocky, precis som
+# Rockys molnavbilder levereras (användaren rocky).
 case "$DISTRO" in
-  ubuntu) IMAGE=jrei/systemd-ubuntu:24.04 ;;
-  rocky)  IMAGE=rockylinux/rockylinux:9-ubi-init ;;
+  ubuntu) IMAGE=jrei/systemd-ubuntu:24.04; BOOT_USER=root ;;
+  rocky)  IMAGE=rockylinux/rockylinux:9-ubi-init; BOOT_USER=rocky ;;
   *) echo "okänd DISTRO: $DISTRO" >&2; exit 2 ;;
 esac
 PORT=${PORT:-2222}
@@ -48,23 +51,32 @@ docker exec "$NAME" bash -c '
   # även nyckelinloggning. Lås upp kontot (fortfarande utan lösenord).
   usermod -p "*" root && chage -I -1 -m 0 -M 99999 -E -1 -d "$(date +%F)" root
   mkdir -p /root/.ssh && chmod 700 /root/.ssh
+  if [[ "$1" != root ]]; then
+    useradd -m "$1" && usermod -p "*" "$1"
+    install -d -m 700 -o "$1" -g "$1" "/home/$1/.ssh"
+    echo "$1 ALL=(ALL) NOPASSWD: ALL" > "/etc/sudoers.d/90-$1" && chmod 440 "/etc/sudoers.d/90-$1"
+  fi
   ssh-keygen -A >/dev/null
   systemctl enable --now $svc >/dev/null 2>&1
   systemctl start systemd-user-sessions >/dev/null 2>&1 || true
-  rm -f /run/nologin'
+  rm -f /run/nologin' _ "$BOOT_USER"
 docker cp "$work/id.pub" "$NAME:/root/.ssh/authorized_keys"
 docker exec "$NAME" chown root:root /root/.ssh/authorized_keys
+if [[ "$BOOT_USER" != root ]]; then
+  docker cp "$work/id.pub" "$NAME:/home/$BOOT_USER/.ssh/authorized_keys"
+  docker exec "$NAME" chown "$BOOT_USER:$BOOT_USER" "/home/$BOOT_USER/.ssh/authorized_keys"
+fi
 
 # Vänta tills SSH faktiskt släpper in oss, i stället för att gissa en tid.
 ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5 -i "$work/id" -p "$PORT")
 for i in $(seq 1 30); do
-  ssh "${ssh_opts[@]}" root@127.0.0.1 true 2>/dev/null && break
+  ssh "${ssh_opts[@]}" "$BOOT_USER@127.0.0.1" true 2>/dev/null && break
   # Om uppstarten skapade /run/nologin igen tas den bort här.
   docker exec "$NAME" rm -f /run/nologin /etc/nologin
   if [[ $i == 30 ]]; then
     echo "FEL: SSH svarar inte"
     # Skrivs som ::warning:: så att det syns under Annotations i GitHub Actions.
-    docker exec "$NAME" bash -c 'systemctl is-system-running; ls -l /run/nologin /etc/nologin 2>&1; chage -l root; getent shadow root | cut -d: -f2-; authselect current 2>&1 | head -3; grep -h "^account" /etc/pam.d/sshd /etc/pam.d/password-auth 2>&1; journalctl --no-pager -p info | grep -iE "pam|account|expired|access" | grep -v "Access denied for user root by PAM" | tail -15' | sed 's/^/::warning::/'
+    docker exec "$NAME" bash -c 'systemctl is-system-running; ls -l /run/nologin /etc/nologin 2>&1; chage -l root; getent shadow root | cut -d: -f2-; authselect current 2>&1 | head -3; grep -h "^account" /etc/pam.d/sshd /etc/pam.d/password-auth 2>&1; journalctl --no-pager -p info | grep -iE "pam|account|expired|access" | grep -v "Access denied for user root by PAM" | tail -15' | tr '\n' '|' | sed 's/^/::warning::/'; echo
     exit 1
   fi
   sleep 2
@@ -72,7 +84,7 @@ done
 
 cat > "$work/inv.ini" <<INV
 [driftlabb]
-test ansible_host=127.0.0.1 ansible_port=$PORT ansible_user=root ansible_ssh_private_key_file=$work/id ansible_ssh_common_args='-o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no'
+test ansible_host=127.0.0.1 ansible_port=$PORT ansible_user=$BOOT_USER ansible_ssh_private_key_file=$work/id ansible_ssh_common_args='-o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no'
 [driftlabb:vars]
 admin_pubkey_file=$work/id.pub
 apply_sysctl=false
@@ -81,8 +93,8 @@ INV
 echo "== första körningen"
 ansible-playbook -i "$work/inv.ini" site.yml
 
-# Efter härdningen är root utelåst, så andra körningen går som adminanvändaren.
-sed -i 's/ansible_user=root/ansible_user=drift/' "$work/inv.ini"
+# Efter härdningen är root utelåst (och startkontot inte längre behövs), så andra körningen går som adminanvändaren.
+sed -i "s/ansible_user=$BOOT_USER/ansible_user=drift/" "$work/inv.ini"
 echo "== andra körningen (ska inte ändra något)"
 ansible-playbook -i "$work/inv.ini" site.yml | tee "$work/run2.log"
 grep -Eq 'changed=0 +unreachable=0 +failed=0' "$work/run2.log" || { echo "FEL: inte idempotent"; exit 1; }
