@@ -63,7 +63,8 @@ for i in $(seq 1 30); do
   docker exec "$NAME" rm -f /run/nologin /etc/nologin
   if [[ $i == 30 ]]; then
     echo "FEL: SSH svarar inte"
-    docker exec "$NAME" bash -c 'systemctl is-system-running; ls -l /run/nologin /etc/nologin 2>&1; chage -l root; grep -v "^#" /etc/pam.d/sshd | grep account; systemctl status sshd ssh --no-pager; journalctl -u sshd -u ssh --no-pager | tail -30'
+    # Skrivs som ::warning:: så att det syns under Annotations i GitHub Actions.
+    docker exec "$NAME" bash -c 'systemctl is-system-running; ls -l /run/nologin /etc/nologin 2>&1; chage -l root; getent shadow root | cut -d: -f2-; authselect current 2>&1 | head -3; grep -h "^account" /etc/pam.d/sshd /etc/pam.d/password-auth 2>&1; journalctl --no-pager -p info | grep -iE "pam|account|expired|access" | grep -v "Access denied for user root by PAM" | tail -15' | sed 's/^/::warning::/'
     exit 1
   fi
   sleep 2
