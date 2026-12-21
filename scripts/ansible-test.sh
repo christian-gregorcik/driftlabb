@@ -47,11 +47,10 @@ docker exec "$NAME" bash -c '
     dnf -y -q install openssh-server python3 sudo >/dev/null
     svc=sshd
     # På GitHubs värdar ser containern SELinux som påslaget men har ingen
-    # policy. Då nekar pam_sepermit varje inloggning i kontosteget. Det gäller
-    # bara testcontainern; på en riktig RHEL-server finns policyn.
-    if [[ -d /sys/fs/selinux ]] && ! ls /etc/selinux/*/policy >/dev/null 2>&1; then
-      sed -i "s/^account[[:space:]]\+required[[:space:]]\+pam_sepermit.so/#&/" /etc/pam.d/sshd
-    fi
+    # policy, och då nekar pam_sepermit varje inloggning i kontosteget.
+    # Containern har aldrig någon SELinux-policy, så modulen stängs av här.
+    # På en riktig RHEL-server finns policyn och raden ska vara kvar.
+    sed -i "s/^account[[:space:]]\+required[[:space:]]\+pam_sepermit.so/#&/" /etc/pam.d/sshd
   fi
   # Vissa basavbilder har root med utgånget lösenord, vilket får PAM att neka
   # även nyckelinloggning. Lås upp kontot (fortfarande utan lösenord).
@@ -87,7 +86,7 @@ for i in $(seq 1 30); do
     sleep 1
     ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME")
     ssh "${ssh_opts[@]/$PORT/2299}" "$BOOT_USER@$ip" true 2>/dev/null || true
-    docker exec "$NAME" bash -c 'grep -iE "pam|account|selinux|denied|fatal" /tmp/sshd-debug.log | tail -20; getenforce 2>&1; ls /sys/fs/selinux 2>&1 | head -2; cat /etc/security/sepermit.conf 2>/dev/null | grep -v "^#"; grep -v "^#" /etc/pam.d/password-auth' | tr '\n' '|' | sed 's/^/::warning::/'; echo
+    docker exec "$NAME" bash -c 'grep -iE "pam|account|selinux|denied|fatal" /tmp/sshd-debug.log | tail -20; getenforce 2>&1; ls /sys/fs/selinux 2>&1 | head -2; cat /etc/security/sepermit.conf 2>/dev/null | grep -v "^#"; grep -v "^#" /etc/pam.d/password-auth' | tr -d '\r' | tr '\n' '|' | sed 's/^/::warning::/'; echo
     exit 1
   fi
   sleep 2
