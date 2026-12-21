@@ -46,13 +46,6 @@ docker exec "$NAME" bash -c '
   else
     dnf -y -q install openssh-server python3 sudo >/dev/null
     svc=sshd
-    # GitHubs värdkärna har selinuxfs inbyggt, så libselinux i containern tror
-    # att SELinux är på trots att det saknas både monterat selinuxfs och policy.
-    # Då går pam_sepermit och pam_unix kontrollsteg via en hjälpare som nekar
-    # alla inloggningar. Det är testcontainerns miljö, inte playbookens sak, så
-    # kontrollsteget förenklas bara här. På en riktig RHEL-server ska det vara kvar.
-    sed -i "s/^account[[:space:]]\+required[[:space:]]\+pam_sepermit.so/#&/" /etc/pam.d/sshd
-    sed -i "s/^account[[:space:]]\+required[[:space:]]\+pam_unix.so/account     required      pam_permit.so/" /etc/pam.d/password-auth
   fi
   # Vissa basavbilder har root med utgånget lösenord, vilket får PAM att neka
   # även nyckelinloggning. Lås upp kontot (fortfarande utan lösenord).
@@ -83,12 +76,7 @@ for i in $(seq 1 30); do
   if [[ $i == 30 ]]; then
     echo "FEL: SSH svarar inte"
     # Skrivs som ::warning:: så att det syns under Annotations i GitHub Actions.
-    # En extra sshd i felsökningsläge visar vilken PAM-modul som nekar.
-    docker exec -d "$NAME" /usr/sbin/sshd -d -p 2299 -E /tmp/sshd-debug.log
-    sleep 1
-    ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME")
-    ssh "${ssh_opts[@]/$PORT/2299}" "$BOOT_USER@$ip" true 2>/dev/null || true
-    docker exec "$NAME" bash -c 'grep -iE "pam|account|selinux|denied|fatal" /tmp/sshd-debug.log | tail -20; getenforce 2>&1; ls /sys/fs/selinux 2>&1 | head -2; cat /etc/security/sepermit.conf 2>/dev/null | grep -v "^#"; grep -v "^#" /etc/pam.d/password-auth' | tr -d '\r' | tr '\n' '|' | sed 's/^/::warning::/'; echo
+    docker exec "$NAME" bash -c 'systemctl is-system-running; ls -l /run/nologin /etc/nologin 2>&1; chage -l root; getent shadow root | cut -d: -f2-; authselect current 2>&1 | head -3; grep -h "^account" /etc/pam.d/sshd /etc/pam.d/password-auth 2>&1; journalctl --no-pager -p info | grep -iE "pam|account|expired|access" | grep -v "Access denied for user root by PAM" | tail -15' | tr '\n' '|' | sed 's/^/::warning::/'; echo
     exit 1
   fi
   sleep 2
