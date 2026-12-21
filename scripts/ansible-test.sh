@@ -42,11 +42,22 @@ docker exec "$NAME" bash -c '
     svc=sshd
   fi
   mkdir -p /root/.ssh && chmod 700 /root/.ssh
+  ssh-keygen -A >/dev/null
   systemctl enable --now $svc >/dev/null 2>&1
   systemctl start systemd-user-sessions >/dev/null 2>&1 || true
   rm -f /run/nologin'
 docker cp "$work/id.pub" "$NAME:/root/.ssh/authorized_keys"
 docker exec "$NAME" chown root:root /root/.ssh/authorized_keys
+
+# Vänta tills SSH faktiskt släpper in oss, i stället för att gissa en tid.
+ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5 -i "$work/id" -p "$PORT")
+for i in $(seq 1 30); do
+  ssh "${ssh_opts[@]}" root@127.0.0.1 true 2>/dev/null && break
+  if [[ $i == 30 ]]; then
+    echo "FEL: SSH svarar inte"; docker exec "$NAME" bash -c 'systemctl status sshd ssh --no-pager; journalctl -u sshd -u ssh --no-pager | tail -30'; exit 1
+  fi
+  sleep 2
+done
 
 cat > "$work/inv.ini" <<INV
 [driftlabb]
@@ -66,7 +77,6 @@ ansible-playbook -i "$work/inv.ini" site.yml | tee "$work/run2.log"
 grep -Eq 'changed=0 +unreachable=0 +failed=0' "$work/run2.log" || { echo "FEL: inte idempotent"; exit 1; }
 
 echo "== kontroller"
-ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -i "$work/id" -p "$PORT")
 if ssh "${ssh_opts[@]}" root@127.0.0.1 true 2>/dev/null; then echo "FEL: root kan logga in"; exit 1; fi
 ssh "${ssh_opts[@]}" drift@127.0.0.1 true || { echo "FEL: admin kan inte logga in"; exit 1; }
 grep -qx 'passwordauthentication no' <<<"$(docker exec "$NAME" sshd -T)" || { echo "FEL: lösenord tillåts"; exit 1; }
