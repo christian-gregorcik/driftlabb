@@ -46,11 +46,13 @@ docker exec "$NAME" bash -c '
   else
     dnf -y -q install openssh-server python3 sudo >/dev/null
     svc=sshd
-    # På GitHubs värdar ser containern SELinux som påslaget men har ingen
-    # policy, och då nekar pam_sepermit varje inloggning i kontosteget.
-    # Containern har aldrig någon SELinux-policy, så modulen stängs av här.
-    # På en riktig RHEL-server finns policyn och raden ska vara kvar.
+    # GitHubs värdkärna har selinuxfs inbyggt, så libselinux i containern tror
+    # att SELinux är på trots att det saknas både monterat selinuxfs och policy.
+    # Då går pam_sepermit och pam_unix kontrollsteg via en hjälpare som nekar
+    # alla inloggningar. Det är testcontainerns miljö, inte playbookens sak, så
+    # kontrollsteget förenklas bara här. På en riktig RHEL-server ska det vara kvar.
     sed -i "s/^account[[:space:]]\+required[[:space:]]\+pam_sepermit.so/#&/" /etc/pam.d/sshd
+    sed -i "s/^account[[:space:]]\+required[[:space:]]\+pam_unix.so/account     required      pam_permit.so/" /etc/pam.d/password-auth
   fi
   # Vissa basavbilder har root med utgånget lösenord, vilket får PAM att neka
   # även nyckelinloggning. Lås upp kontot (fortfarande utan lösenord).
