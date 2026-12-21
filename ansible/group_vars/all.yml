@@ -1,0 +1,10 @@
+---
+admin_user: drift
+admin_pubkey: "{{ lookup('ansible.builtin.file', admin_pubkey_file) }}"
+ssh_port: 22
+app_port: 8080
+app_data_dir: /var/lib/driftlabb
+backup_dir: /var/backups/driftlabb
+backup_keep: 7
+apply_sysctl: true
+manage_firewall: true

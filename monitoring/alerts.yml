@@ -1,0 +1,23 @@
+groups:
+  - name: driftlabb
+    rules:
+      - alert: DriftlabbNere
+        expr: up{job="driftlabb"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "driftlabb svarar inte ({{ $labels.instance }})"
+      - alert: DriftlabbManga5xx
+        expr: |
+          sum(rate(driftlabb_requests_total{code=~"5.."}[5m]))
+            / clamp_min(sum(rate(driftlabb_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Mer än 5 % av anropen ger serverfel"
+      - alert: DriftlabbOmstartad
+        expr: driftlabb_uptime_seconds < 120
+        for: 0m
+        labels: {severity: info}
+        annotations:
+          summary: "Tjänsten har startat om ({{ $labels.instance }})"

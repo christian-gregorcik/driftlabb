@@ -1,0 +1,36 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="driftlabb",instance="a"}'
+        values: '1 1 0 0 0 0'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: DriftlabbNere, exp_alerts: []}
+      - eval_time: 5m
+        alertname: DriftlabbNere
+        exp_alerts:
+          - exp_labels: {severity: critical, job: driftlabb, instance: a}
+            exp_annotations: {summary: "driftlabb svarar inte (a)"}
+  - interval: 1m
+    input_series:
+      # 100 anrop/min varav 10 ger 500 => 10 % fel
+      - series: 'driftlabb_requests_total{code="200"}'
+        values: '0+90x15'
+      - series: 'driftlabb_requests_total{code="500"}'
+        values: '0+10x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: DriftlabbManga5xx
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Mer än 5 % av anropen ger serverfel"}
+  - interval: 1m
+    input_series:
+      # 1 % fel ska inte larma
+      - series: 'driftlabb_requests_total{code="200"}'
+        values: '0+99x15'
+      - series: 'driftlabb_requests_total{code="500"}'
+        values: '0+1x15'
+    alert_rule_test:
+      - {eval_time: 12m, alertname: DriftlabbManga5xx, exp_alerts: []}

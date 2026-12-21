@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Kör playbooken mot en Ubuntu 24.04-container med systemd och sshd, precis
+# som mot en riktig server: över SSH med nyckel. Kör den sedan en gång till
+# och kräver noll ändringar (idempotens). Till sist kontrolleras resultatet.
+set -euo pipefail
+cd "$(dirname "$0")/../ansible"
+
+NAME=driftlabb-test
+PORT=${PORT:-2222}
+work=$(mktemp -d)
+cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$work"; }
+trap cleanup EXIT
+
+ssh-keygen -q -t ed25519 -N '' -f "$work/id"
+
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+docker run -d --name "$NAME" --privileged --cgroupns=host \
+  -v /sys/fs/cgroup:/sys/fs/cgroup:rw -p "127.0.0.1:$PORT:22" \
+  jrei/systemd-ubuntu:24.04 >/dev/null
+sleep 3
+
+# Startläge: en nyinstallerad server där root får logga in med nyckel en gång.
+docker exec "$NAME" bash -c '
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq && apt-get install -y -qq openssh-server python3 sudo >/dev/null
+  mkdir -p /root/.ssh && chmod 700 /root/.ssh
+  systemctl enable --now ssh >/dev/null 2>&1
+  systemctl start systemd-user-sessions >/dev/null 2>&1 || true
+  rm -f /run/nologin'
+docker cp "$work/id.pub" "$NAME:/root/.ssh/authorized_keys"
+docker exec "$NAME" chown root:root /root/.ssh/authorized_keys
+
+cat > "$work/inv.ini" <<INV
+[driftlabb]
+test ansible_host=127.0.0.1 ansible_port=$PORT ansible_user=root ansible_ssh_private_key_file=$work/id ansible_ssh_common_args='-o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no'
+[driftlabb:vars]
+admin_pubkey_file=$work/id.pub
+apply_sysctl=false
+INV
+
+echo "== första körningen"
+ansible-playbook -i "$work/inv.ini" site.yml
+
+# Efter härdningen är root utelåst, så andra körningen går som adminanvändaren.
+sed -i 's/ansible_user=root/ansible_user=drift/' "$work/inv.ini"
+echo "== andra körningen (ska inte ändra något)"
+ansible-playbook -i "$work/inv.ini" site.yml | tee "$work/run2.log"
+grep -Eq 'changed=0 +unreachable=0 +failed=0' "$work/run2.log" || { echo "FEL: inte idempotent"; exit 1; }
+
+echo "== kontroller"
+ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -i "$work/id" -p "$PORT")
+if ssh "${ssh_opts[@]}" root@127.0.0.1 true 2>/dev/null; then echo "FEL: root kan logga in"; exit 1; fi
+ssh "${ssh_opts[@]}" drift@127.0.0.1 true || { echo "FEL: admin kan inte logga in"; exit 1; }
+grep -qx 'passwordauthentication no' <<<"$(docker exec "$NAME" sshd -T)" || { echo "FEL: lösenord tillåts"; exit 1; }
+docker exec "$NAME" systemctl is-active --quiet driftlabb || { echo "FEL: tjänsten kör inte"; exit 1; }
+docker exec "$NAME" systemctl is-enabled --quiet driftlabb-backup.timer || { echo "FEL: timern saknas"; exit 1; }
+docker exec "$NAME" bash -c "curl -fsS -XPUT -d '{\"text\":\"ansible\"}' localhost:8080/api/notes/prov >/dev/null"
+docker exec "$NAME" systemctl start driftlabb-backup.service
+docker exec "$NAME" bash -c 'ls /var/backups/driftlabb/backup-*.tar.gz >/dev/null' || { echo "FEL: ingen backup"; exit 1; }
+user=$(docker exec "$NAME" ps -o user= -C python3 | head -1)
+[[ "$user" == driftlabb ]] || { echo "FEL: tjänsten kör som $user"; exit 1; }
+docker exec "$NAME" nft -c -f /etc/nftables.conf || { echo "FEL: brandväggsreglerna går inte att läsa"; exit 1; }
+echo "OK: Ansible-testerna gick igenom"

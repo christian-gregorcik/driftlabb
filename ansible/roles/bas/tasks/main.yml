@@ -1,0 +1,120 @@
+---
+- name: Installera baspaket
+  ansible.builtin.apt:
+    name: [openssh-server, nftables, unattended-upgrades, sudo, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Skapa adminanvändare
+  ansible.builtin.user:
+    name: "{{ admin_user }}"
+    shell: /bin/bash
+    groups: sudo
+    append: true
+    password: "!"   # inget lösenord, bara nyckel
+
+- name: Katalog för SSH-nyckel
+  ansible.builtin.file:
+    path: "/home/{{ admin_user }}/.ssh"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0700"
+
+- name: Lägg in publik nyckel
+  ansible.builtin.copy:
+    content: "{{ admin_pubkey }}\n"
+    dest: "/home/{{ admin_user }}/.ssh/authorized_keys"
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0600"
+
+- name: Sudo utan lösenord för admin (inloggning kräver ändå nyckel)
+  ansible.builtin.copy:
+    content: "{{ admin_user }} ALL=(ALL) NOPASSWD:ALL\n"
+    dest: "/etc/sudoers.d/90-{{ admin_user }}"
+    mode: "0440"
+    validate: visudo -cf %s
+
+- name: Härda sshd
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-hardening.conf
+    mode: "0644"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PubkeyAuthentication yes
+      MaxAuthTries 3
+      X11Forwarding no
+      AllowUsers {{ admin_user }}
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Starta om ssh
+
+- name: Kärnparametrar
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/90-driftlabb.conf
+    mode: "0644"
+    content: |
+      net.ipv4.conf.all.accept_redirects = 0
+      net.ipv4.conf.all.send_redirects = 0
+      net.ipv4.conf.all.rp_filter = 1
+      net.ipv4.tcp_syncookies = 1
+      kernel.kptr_restrict = 2
+      fs.protected_symlinks = 1
+  notify: Ladda sysctl
+
+- name: Brandvägg med nftables (släpp bara in ssh och appen)
+  ansible.builtin.copy:
+    dest: /etc/nftables.conf
+    mode: "0644"
+    content: |
+      #!/usr/sbin/nft -f
+      flush ruleset
+      table inet filter {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          iif lo accept
+          ct state established,related accept
+          ct state invalid drop
+          ip protocol icmp accept
+          ip6 nexthdr icmpv6 accept
+          tcp dport {{ ssh_port }} ct state new limit rate 10/minute accept
+          tcp dport {{ app_port }} accept
+        }
+        chain forward { type filter hook forward priority 0; policy drop; }
+        chain output  { type filter hook output priority 0; policy accept; }
+      }
+    validate: nft -c -f %s
+  when: manage_firewall
+  notify: Ladda brandvägg
+
+- name: Brandväggen startar vid uppstart
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+  when: manage_firewall
+
+- name: Automatiska säkerhetsuppdateringar
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    mode: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+- name: Katalog för journald-inställningar
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Begränsa journalens storlek
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/50-storlek.conf
+    mode: "0644"
+    content: |
+      [Journal]
+      SystemMaxUse=200M
+  notify: Starta om journald

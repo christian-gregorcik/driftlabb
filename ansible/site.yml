@@ -1,0 +1,7 @@
+---
+- name: Härda servern och driftsätt driftlabb
+  hosts: driftlabb
+  become: true
+  roles:
+    - bas
+    - app

@@ -1,0 +1,61 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint-och-enhetstest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install pytest yamllint ansible-core ansible-lint shellcheck-py
+      - name: Pythontester
+        run: python -m pytest -q tests
+      - name: Shellcheck
+        run: shellcheck scripts/*.sh tests/*.sh
+      - name: Backup och återställning
+        run: tests/backup_test.sh
+      - name: yamllint
+        run: yamllint .
+      - name: ansible-lint
+        run: cd ansible && ansible-lint site.yml
+      - name: Prometheus-regler
+        run: |
+          curl -sSfL https://github.com/prometheus/prometheus/releases/download/v2.54.1/prometheus-2.54.1.linux-amd64.tar.gz | tar xz
+          cd monitoring && ../prometheus-2.54.1.linux-amd64/promtool test rules alerts_test.yml
+
+  helm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint helm/driftlabb
+      - name: kubeconform
+        run: |
+          curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz
+          helm template t helm/driftlabb | ./kubeconform -strict -summary
+
+  ansible-mot-container:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install ansible-core
+      - run: scripts/ansible-test.sh
+
+  kind-e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: driftlabb
+          version: v0.24.0
+          config: scripts/kind.yaml
+      - name: Installera Calico så att nätverkspolicyn verkligen tillämpas
+        run: |
+          kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.28.2/manifests/calico.yaml
+          kubectl -n kube-system rollout status ds/calico-node --timeout=300s
+      - run: KEEP=1 scripts/e2e.sh

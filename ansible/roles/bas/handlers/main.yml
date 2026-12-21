@@ -1,0 +1,20 @@
+---
+- name: Starta om ssh
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: restarted
+
+- name: Ladda sysctl
+  ansible.builtin.command: sysctl --system
+  changed_when: true
+  when: apply_sysctl
+
+- name: Ladda brandvägg
+  ansible.builtin.systemd_service:
+    name: nftables
+    state: restarted
+
+- name: Starta om journald
+  ansible.builtin.systemd_service:
+    name: systemd-journald
+    state: restarted

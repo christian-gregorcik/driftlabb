@@ -1,0 +1,7 @@
+[Unit]
+Description=Säkerhetskopiera driftlabb
+
+[Service]
+Type=oneshot
+Environment=KEEP={{ backup_keep }}
+ExecStart=/usr/local/sbin/driftlabb-backup {{ app_data_dir }} {{ backup_dir }}

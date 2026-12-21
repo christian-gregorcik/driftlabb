@@ -1,0 +1,27 @@
+[Unit]
+Description=Driftlabb anteckningstjänst
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=driftlabb
+Environment=DATA_DIR={{ app_data_dir }} PORT={{ app_port }}
+ExecStart=/usr/bin/python3 /opt/driftlabb/server.py
+Restart=on-failure
+RestartSec=2
+# Sandlåda: tjänsten ser bara sin egen datakatalog som skrivbar.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+ReadWritePaths={{ app_data_dir }}
+
+[Install]
+WantedBy=multi-user.target
