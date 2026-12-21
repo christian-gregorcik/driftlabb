@@ -1,0 +1,5 @@
+---
+bas_packages: [openssh-server, nftables, unattended-upgrades, sudo, curl]
+bas_admin_group: sudo
+bas_ssh_service: ssh
+bas_nft_conf: /etc/nftables.conf

@@ -15,13 +15,25 @@ docker build -q -t "$IMAGE" .
 kind load docker-image "$IMAGE" --name "$CLUSTER"
 
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
+# Namnrymden kräver Pod Security-nivån "restricted": diagrammet måste klara den strängaste nivån.
+kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted --overwrite
 helm upgrade --install dl helm/driftlabb -n "$NS" --wait --timeout 180s
 
 curlpod() { # $1 = namn, $2 = etikett eller tom, resten = curl-argument
-  local name="$1" label="$2"; shift 2
+  # Även testpoddarna måste klara nivån "restricted", annars stoppas de av namnrymden.
+  local name="$1" label="$2" ov; shift 2
+  ov=$(python3 - "$name" "$@" <<'PY'
+import json, sys
+name, args = sys.argv[1], sys.argv[2:]
+print(json.dumps({"spec": {
+    "securityContext": {"runAsNonRoot": True, "runAsUser": 100, "seccompProfile": {"type": "RuntimeDefault"}},
+    "containers": [{"name": name, "image": "curlimages/curl:8.10.1",
+                    "args": ["curl", "-sS", "--max-time", "5", *args],
+                    "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}]}}))
+PY
+)
   kubectl -n "$NS" run "$name" --rm -i --restart=Never --quiet \
-    ${label:+--labels="$label"} --image=curlimages/curl:8.10.1 -- \
-    curl -sS --max-time 5 "$@"
+    ${label:+--labels="$label"} --image=curlimages/curl:8.10.1 --overrides="$ov"
 }
 
 echo "== skriv och läs"

@@ -39,10 +39,13 @@ jobs:
 
   ansible-mot-container:
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        distro: [ubuntu, rocky]
     steps:
       - uses: actions/checkout@v4
       - run: pip install ansible-core
-      - run: scripts/ansible-test.sh
+      - run: DISTRO=${{ matrix.distro }} scripts/ansible-test.sh
 
   kind-e2e:
     runs-on: ubuntu-24.04

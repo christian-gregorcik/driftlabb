@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# Kör playbooken mot en Ubuntu 24.04-container med systemd och sshd, precis
-# som mot en riktig server: över SSH med nyckel. Kör den sedan en gång till
-# och kräver noll ändringar (idempotens). Till sist kontrolleras resultatet.
+# Kör playbooken mot en container med systemd och sshd, precis som mot en
+# riktig server: över SSH med nyckel. Kör den sedan en gång till och kräver
+# noll ändringar (idempotens). Till sist kontrolleras resultatet.
+# DISTRO=ubuntu (standard) testar Ubuntu 24.04, DISTRO=rocky testar Rocky Linux 9 (RHEL).
 set -euo pipefail
 cd "$(dirname "$0")/../ansible"
 
-NAME=driftlabb-test
+DISTRO=${DISTRO:-ubuntu}
+NAME=driftlabb-test-$DISTRO
+case "$DISTRO" in
+  ubuntu) IMAGE=jrei/systemd-ubuntu:24.04 ;;
+  rocky)  IMAGE=rockylinux/rockylinux:9-ubi-init ;;
+  *) echo "okänd DISTRO: $DISTRO" >&2; exit 2 ;;
+esac
 PORT=${PORT:-2222}
 work=$(mktemp -d)
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$work"; }
@@ -16,15 +23,26 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/id"
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker run -d --name "$NAME" --privileged --cgroupns=host \
   -v /sys/fs/cgroup:/sys/fs/cgroup:rw -p "127.0.0.1:$PORT:22" \
-  jrei/systemd-ubuntu:24.04 >/dev/null
+  "$IMAGE" >/dev/null
 sleep 3
 
 # Startläge: en nyinstallerad server där root får logga in med nyckel en gång.
+# Bakom en TLS-inspekterande proxy behöver containern proxyns rotcertifikat.
+if [[ -n "${EXTRA_CA:-}" && "$DISTRO" == rocky ]]; then
+  docker cp "$EXTRA_CA" "$NAME:/etc/pki/ca-trust/source/anchors/extra.crt"
+  docker exec "$NAME" update-ca-trust
+fi
 docker exec "$NAME" bash -c '
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq && apt-get install -y -qq openssh-server python3 sudo >/dev/null
+  if command -v apt-get >/dev/null; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq && apt-get install -y -qq openssh-server python3 sudo >/dev/null
+    svc=ssh
+  else
+    dnf -y -q install openssh-server python3 sudo >/dev/null
+    svc=sshd
+  fi
   mkdir -p /root/.ssh && chmod 700 /root/.ssh
-  systemctl enable --now ssh >/dev/null 2>&1
+  systemctl enable --now $svc >/dev/null 2>&1
   systemctl start systemd-user-sessions >/dev/null 2>&1 || true
   rm -f /run/nologin'
 docker cp "$work/id.pub" "$NAME:/root/.ssh/authorized_keys"
@@ -57,7 +75,7 @@ docker exec "$NAME" systemctl is-enabled --quiet driftlabb-backup.timer || { ech
 docker exec "$NAME" bash -c "curl -fsS -XPUT -d '{\"text\":\"ansible\"}' localhost:8080/api/notes/prov >/dev/null"
 docker exec "$NAME" systemctl start driftlabb-backup.service
 docker exec "$NAME" bash -c 'ls /var/backups/driftlabb/backup-*.tar.gz >/dev/null' || { echo "FEL: ingen backup"; exit 1; }
-user=$(docker exec "$NAME" ps -o user= -C python3 | head -1)
+user=$(docker exec "$NAME" bash -c 'stat -c %U /proc/$(systemctl show -p MainPID --value driftlabb)')
 [[ "$user" == driftlabb ]] || { echo "FEL: tjänsten kör som $user"; exit 1; }
-docker exec "$NAME" nft -c -f /etc/nftables.conf || { echo "FEL: brandväggsreglerna går inte att läsa"; exit 1; }
-echo "OK: Ansible-testerna gick igenom"
+docker exec "$NAME" bash -c 'nft -c -f /etc/nftables.conf 2>/dev/null || nft -c -f /etc/sysconfig/nftables.conf' || { echo "FEL: brandväggsreglerna går inte att läsa"; exit 1; }
+echo "OK: Ansible-testerna gick igenom ($DISTRO)"

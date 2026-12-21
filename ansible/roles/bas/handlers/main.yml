@@ -1,7 +1,7 @@
 ---
 - name: Starta om ssh
   ansible.builtin.systemd_service:
-    name: ssh
+    name: "{{ bas_ssh_service }}"
     state: restarted
 
 - name: Ladda sysctl

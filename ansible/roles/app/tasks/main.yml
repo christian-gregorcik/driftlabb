@@ -1,6 +1,6 @@
 ---
 - name: Installera python3
-  ansible.builtin.apt:
+  ansible.builtin.package:
     name: python3
     state: present
 

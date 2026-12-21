@@ -15,7 +15,8 @@ lint:
 	helm template t helm/driftlabb | kubeconform -strict -summary
 
 ansible:
-	scripts/ansible-test.sh
+	DISTRO=ubuntu scripts/ansible-test.sh
+	DISTRO=rocky scripts/ansible-test.sh
 
 e2e:  ## kräver Docker och kind
 	scripts/e2e.sh

@@ -1,0 +1,5 @@
+---
+bas_packages: [openssh-server, nftables, dnf-automatic, sudo]  # curl-minimal finns redan
+bas_admin_group: wheel
+bas_ssh_service: sshd
+bas_nft_conf: /etc/sysconfig/nftables.conf
