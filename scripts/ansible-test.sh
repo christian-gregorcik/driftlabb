@@ -41,6 +41,9 @@ docker exec "$NAME" bash -c '
     dnf -y -q install openssh-server python3 sudo >/dev/null
     svc=sshd
   fi
+  # Vissa basavbilder har root med utgånget lösenord, vilket får PAM att neka
+  # även nyckelinloggning. Lås upp kontot (fortfarande utan lösenord).
+  usermod -p "*" root && chage -I -1 -m 0 -M 99999 -E -1 -d "$(date +%F)" root
   mkdir -p /root/.ssh && chmod 700 /root/.ssh
   ssh-keygen -A >/dev/null
   systemctl enable --now $svc >/dev/null 2>&1
