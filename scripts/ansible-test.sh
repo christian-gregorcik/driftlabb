@@ -76,7 +76,12 @@ for i in $(seq 1 30); do
   if [[ $i == 30 ]]; then
     echo "FEL: SSH svarar inte"
     # Skrivs som ::warning:: så att det syns under Annotations i GitHub Actions.
-    docker exec "$NAME" bash -c 'systemctl is-system-running; ls -l /run/nologin /etc/nologin 2>&1; chage -l root; getent shadow root | cut -d: -f2-; authselect current 2>&1 | head -3; grep -h "^account" /etc/pam.d/sshd /etc/pam.d/password-auth 2>&1; journalctl --no-pager -p info | grep -iE "pam|account|expired|access" | grep -v "Access denied for user root by PAM" | tail -15' | tr '\n' '|' | sed 's/^/::warning::/'; echo
+    # En extra sshd i felsökningsläge visar vilken PAM-modul som nekar.
+    docker exec -d "$NAME" /usr/sbin/sshd -d -p 2299 -E /tmp/sshd-debug.log
+    sleep 1
+    ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME")
+    ssh "${ssh_opts[@]/$PORT/2299}" "$BOOT_USER@$ip" true 2>/dev/null || true
+    docker exec "$NAME" bash -c 'grep -iE "pam|account|selinux|denied|fatal" /tmp/sshd-debug.log | tail -20; getenforce 2>&1; ls /sys/fs/selinux 2>&1 | head -2; cat /etc/security/sepermit.conf 2>/dev/null | grep -v "^#"; grep -v "^#" /etc/pam.d/password-auth' | tr '\n' '|' | sed 's/^/::warning::/'; echo
     exit 1
   fi
   sleep 2
