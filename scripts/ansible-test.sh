@@ -32,6 +32,9 @@ if [[ -n "${EXTRA_CA:-}" && "$DISTRO" == rocky ]]; then
   docker cp "$EXTRA_CA" "$NAME:/etc/pki/ca-trust/source/anchors/extra.crt"
   docker exec "$NAME" update-ca-trust
 fi
+# Vänta tills systemd har startat klart. Under uppstarten ligger /run/nologin
+# kvar, och då nekar PAM all inloggning (även root med nyckel).
+docker exec "$NAME" bash -c 'timeout 90 systemctl is-system-running --wait >/dev/null 2>&1 || true'
 docker exec "$NAME" bash -c '
   if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive
@@ -56,8 +59,12 @@ docker exec "$NAME" chown root:root /root/.ssh/authorized_keys
 ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5 -i "$work/id" -p "$PORT")
 for i in $(seq 1 30); do
   ssh "${ssh_opts[@]}" root@127.0.0.1 true 2>/dev/null && break
+  # Om uppstarten skapade /run/nologin igen tas den bort här.
+  docker exec "$NAME" rm -f /run/nologin /etc/nologin
   if [[ $i == 30 ]]; then
-    echo "FEL: SSH svarar inte"; docker exec "$NAME" bash -c 'systemctl status sshd ssh --no-pager; journalctl -u sshd -u ssh --no-pager | tail -30'; exit 1
+    echo "FEL: SSH svarar inte"
+    docker exec "$NAME" bash -c 'systemctl is-system-running; ls -l /run/nologin /etc/nologin 2>&1; chage -l root; grep -v "^#" /etc/pam.d/sshd | grep account; systemctl status sshd ssh --no-pager; journalctl -u sshd -u ssh --no-pager | tail -30'
+    exit 1
   fi
   sleep 2
 done
