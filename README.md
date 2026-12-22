@@ -1,5 +1,7 @@
 # driftlabb
 
+[![CI](https://github.com/christian-gregorcik/driftlabb/actions/workflows/ci.yml/badge.svg)](https://github.com/christian-gregorcik/driftlabb/actions/workflows/ci.yml)
+
 En liten tjänst och allt runt omkring som behövs för att köra den i drift:
 container, Kubernetes, Helm, härdad Linuxserver med Ansible, backup med
 återställning, övervakning med larm och CI som testar allt på riktigt.
